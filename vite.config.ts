@@ -13,7 +13,8 @@ export default defineConfig({
     port: 5176,
     proxy: {
       '/api': {
-        target: 'https://yihe-ct.pages.dev',
+        // 本地联调：VITE_API_TARGET=http://127.0.0.1:8788 npm run dev（配合 npm run pages:dev）
+        target: process.env.VITE_API_TARGET || 'https://yihe-ct.pages.dev',
         changeOrigin: true,
       },
     },

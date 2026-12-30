@@ -1,5 +1,13 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { Home } from '@/pages/Home';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AppStoreProvider } from '@/store/AppStore';
+import { AppShell } from '@/components/AppShell';
+import { Today } from '@/pages/Today';
+import { Actions } from '@/pages/Actions';
+import { ActionGroupPage } from '@/pages/ActionGroup';
+import { Report } from '@/pages/Report';
+import { Goals } from '@/pages/Goals';
+import { TierRules } from '@/pages/TierRules';
+import { Customers } from '@/pages/Customers';
 import { CustomerDetail } from '@/pages/CustomerDetail';
 import { Login } from '@/pages/Login';
 
@@ -12,43 +20,31 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// API 路径检查器
-function ApiPathHandler({ children }: { children: React.ReactNode }) {
-  const location = useLocation();
-
-  // 如果是 API 路径，不渲染任何内容（让请求发送到后端）
-  if (location.pathname.startsWith('/api/')) {
-    return null;
-  }
-
-  return <>{children}</>;
-}
-
 function App() {
   return (
     <BrowserRouter>
-      <ApiPathHandler>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/api/*" element={null} />
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Home />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/customer/:id"
-            element={
-              <ProtectedRoute>
-                <CustomerDetail />
-              </ProtectedRoute>
-            }
-          />
-        </Routes>
-      </ApiPathHandler>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route
+          element={
+            <ProtectedRoute>
+              <AppStoreProvider>
+                <AppShell />
+              </AppStoreProvider>
+            </ProtectedRoute>
+          }
+        >
+          <Route path="/" element={<Today />} />
+          <Route path="/actions" element={<Actions />} />
+          <Route path="/actions/:group" element={<ActionGroupPage />} />
+          <Route path="/report" element={<Report />} />
+          <Route path="/goals" element={<Goals />} />
+          <Route path="/customers" element={<Customers />} />
+          <Route path="/customer/:id" element={<CustomerDetail />} />
+          <Route path="/settings/tier-rules" element={<TierRules />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </BrowserRouter>
   );
 }

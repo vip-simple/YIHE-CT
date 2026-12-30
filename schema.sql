@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS customers (
   beneficiary                   TEXT DEFAULT '',                    -- 受益人
   customer_source               TEXT DEFAULT '',                    -- 客户来源
   referrer                      TEXT DEFAULT '',                    -- 推荐人
+  tier_override                 TEXT NOT NULL DEFAULT '',           -- 手动等级（'' = 按规则自动）
+  actual_amount                 REAL NOT NULL DEFAULT 0,            -- 实际投资金额（万）
+  closed_at                     TEXT NOT NULL DEFAULT '',           -- 成交日期
+  expected_close_month          TEXT NOT NULL DEFAULT '',           -- 预计成交月份
   created_at                    TEXT DEFAULT (datetime('now')),    -- 创建时间
   updated_at                    TEXT DEFAULT (datetime('now'))     -- 更新时间
 );
@@ -48,8 +52,16 @@ CREATE TABLE IF NOT EXISTS follow_up_records (
   next_follow_up_content        TEXT DEFAULT '',                    -- 下次跟进内容
   next_follow_up_time           TEXT DEFAULT '',                    -- 下次跟进时间
   operator                      TEXT DEFAULT '',                    -- 操作人
+  contact_type                  TEXT NOT NULL DEFAULT '',           -- 沟通方式（电话/微信/面谈/其他）
   created_at                    TEXT DEFAULT (datetime('now')),    -- 创建时间
   FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+
+-- ==================== 设置表（等级规则、目标，JSON） ====================
+CREATE TABLE IF NOT EXISTS app_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,              -- JSON
+  updated_at TEXT DEFAULT (datetime('now'))
 );
 
 -- ==================== 索引（加速查询） ====================

@@ -21,6 +21,7 @@ dist-ssr
 
 # User data
 YIHE CT 20260323.xlsx
+doc/
 
 # Editor directories and files
 .vscode/*

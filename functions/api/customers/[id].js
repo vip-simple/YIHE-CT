@@ -1,4 +1,11 @@
-import { jsonResponse, mapCustomer, parseRequestBody } from '../../utils/db.js';
+import { jsonResponse, mapCustomer, parseRequestBody, customerUpdate } from '../../utils/db.js';
+
+// 单条 PATCH 允许更新的字段（行内编辑用：只更新传了的字段，其余不动）
+const QUICK_PATCH_FIELDS = [
+  'nextFollowUpTime', 'nextFollowUpContent', 'expectedInvestmentAmount',
+  'actualAmount', 'closedAt', 'expectedCloseMonth', 'tierOverride',
+  'followUpStatus', 'customerStatus', 'attentionItems',
+];
 
 // 获取单个客户
 export async function onRequestGet(context) {
@@ -14,7 +21,7 @@ export async function onRequestGet(context) {
   }
 }
 
-// 更新客户
+// 更新客户（全量更新：表单保存用）
 export async function onRequestPut(context) {
   try {
     const { DB } = context.env;
@@ -22,40 +29,9 @@ export async function onRequestPut(context) {
     const body = await parseRequestBody(context.request);
     if (!body) return jsonResponse({ error: 'Invalid body' }, 400);
 
-    await DB.prepare(`
-      UPDATE customers SET
-        name = ?, follow_up_status = ?, customer_status = ?,
-        expected_investment_amount = ?,
-        total_asset_scale = ?, financial_preference = ?,
-        family_situation = ?, occupation_info = ?, hobbies = ?,
-        last_follow_up_time = ?, last_follow_up_content = ?,
-        next_follow_up_content = ?, next_follow_up_time = ?,
-        attention_items = ?, trusted_person = ?, beneficiary = ?,
-        customer_source = ?, referrer = ?,
-        updated_at = datetime('now')
-      WHERE id = ?
-    `).bind(
-      body.name || '',
-      body.followUpStatus || '',
-      body.customerStatus || '',
-      body.expectedInvestmentAmount || 0,
-      body.totalAssetScale || '',
-      body.financialPreference || '',
-      body.familySituation || '',
-      body.occupationInfo || '',
-      body.hobbies || '',
-      body.lastFollowUpTime || '',
-      body.lastFollowUpContent || '',
-      body.nextFollowUpContent || '',
-      body.nextFollowUpTime || '',
-      body.attentionItems || '',
-      body.trustedPerson || '',
-      body.beneficiary || '',
-      body.customerSource || '',
-      body.referrer || '',
-      id
-    ).run();
-
+    const { sets, values } = customerUpdate(body);
+    if (values.length === 0) return jsonResponse({ error: 'No fields to update' }, 400);
+    await DB.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`).bind(...values, id).run();
     return jsonResponse({ success: true });
   } catch (error) {
     console.error('Error updating customer:', error);
@@ -63,7 +39,7 @@ export async function onRequestPut(context) {
   }
 }
 
-// 快速更新下次跟进时间（PATCH方法）
+// 部分更新（按白名单，只改 body 里出现的字段，包括显式置空）
 export async function onRequestPatch(context) {
   try {
     const { DB } = context.env;
@@ -71,20 +47,33 @@ export async function onRequestPatch(context) {
     const body = await parseRequestBody(context.request);
     if (!body) return jsonResponse({ error: 'Invalid body' }, 400);
 
-    // 只更新下次跟进时间，不影响其他字段
-    if (body.hasOwnProperty('nextFollowUpTime')) {
-      await DB.prepare(`
-        UPDATE customers SET
-          next_follow_up_time = ?,
-          updated_at = datetime('now')
-        WHERE id = ?
-      `).bind(body.nextFollowUpTime || null, id).run();
+    const sets = [];
+    const values = [];
+    const columnMap = {
+      nextFollowUpTime: 'next_follow_up_time',
+      nextFollowUpContent: 'next_follow_up_content',
+      expectedInvestmentAmount: 'expected_investment_amount',
+      actualAmount: 'actual_amount',
+      closedAt: 'closed_at',
+      expectedCloseMonth: 'expected_close_month',
+      tierOverride: 'tier_override',
+      followUpStatus: 'follow_up_status',
+      customerStatus: 'customer_status',
+      attentionItems: 'attention_items',
+    };
+    for (const field of QUICK_PATCH_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(body, field)) {
+        sets.push(`${columnMap[field]} = ?`);
+        values.push(String(body[field] ?? ''));
+      }
     }
-
+    if (sets.length === 0) return jsonResponse({ error: 'No fields to update' }, 400);
+    sets.push(`updated_at = datetime('now')`);
+    await DB.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`).bind(...values, id).run();
     return jsonResponse({ success: true });
   } catch (error) {
-    console.error('Error updating next follow-up time:', error);
-    return jsonResponse({ error: 'Failed to update next follow-up time' }, 500);
+    console.error('Error patching customer:', error);
+    return jsonResponse({ error: 'Failed to patch customer' }, 500);
   }
 }
 

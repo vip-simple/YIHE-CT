@@ -1,171 +1,127 @@
-import { useState, memo } from 'react';
+import { useState, memo, useMemo } from 'react';
 import type { Customer } from '@/types';
 import { CustomerListItem } from './CustomerListItem';
 import { CustomerTable } from './CustomerTable';
+import { useAppStore } from '@/store/AppStore';
+import { effectiveTier, TIER_ORDER, tierAmount } from '@/lib/tier';
+import { compareYmd } from '@/lib/dates';
+import { daysSinceContact } from '@/lib/actions';
+
+type SortField = 'name' | 'lastFollowUpTime' | 'tier' | 'nextFollowUpTime' | 'daysSince';
 
 interface CustomerListProps {
   customers: Customer[];
-  onEdit?: (customer: Customer) => void;
-  onAddRecord?: (customer: Customer) => void;
-  onCustomerClick?: (customer: Customer) => void;
-  onQuickUpdate?: (customerId: string, updates: Partial<Customer>) => void;
+  today: string;
 }
 
-function CustomerList({ customers, onEdit, onAddRecord, onCustomerClick, onQuickUpdate }: CustomerListProps) {
-  // console.log('CustomerList rendered, onCustomerClick:', typeof onCustomerClick);
-  const [sortField, setSortField] = useState<'name' | 'lastFollowUpTime'>('name');
+function CustomerListInner({ customers, today }: CustomerListProps) {
+  const { rules } = useAppStore();
+  const [sortField, setSortField] = useState<SortField>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [viewMode, setViewMode] = useState<'card' | 'table'>('table');
+  const [viewMode, setViewMode] = useState<'card' | 'table'>(() => {
+    try {
+      const saved = localStorage.getItem('yihe_view_mode') as 'card' | 'table' | null;
+      if (saved) return saved;
+      return window.innerWidth < 768 ? 'card' : 'table';
+    } catch {
+      return 'table';
+    }
+  });
+
+  const switchView = (mode: 'card' | 'table') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('yihe_view_mode', mode);
+    } catch {
+      // ignore
+    }
+  };
+
+  const sortedCustomers = useMemo(() => {
+    const list = [...customers];
+    const dir = sortOrder === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      if (sortField === 'lastFollowUpTime') return compareYmd(a.lastFollowUpTime, b.lastFollowUpTime) * dir;
+      if (sortField === 'nextFollowUpTime') return compareYmd(a.nextFollowUpTime, b.nextFollowUpTime) * dir;
+      if (sortField === 'tier') {
+        const ta = TIER_ORDER[effectiveTier(a, rules).tier];
+        const tb = TIER_ORDER[effectiveTier(b, rules).tier];
+        if (ta !== tb) return (ta - tb) * dir;
+        return tierAmount(b) - tierAmount(a);
+      }
+      if (sortField === 'daysSince') {
+        const da = daysSinceContact(a, today) ?? -1;
+        const db = daysSinceContact(b, today) ?? -1;
+        return (db - da) * dir;
+      }
+      const na = a.name.trim();
+      const nb = b.name.trim();
+      const ca = /[一-龥]/.test(na.charAt(0));
+      const cb = /[一-龥]/.test(nb.charAt(0));
+      if (ca !== cb) return ca ? -1 : 1;
+      return na.localeCompare(nb, 'zh-Hans-CN') * dir;
+    });
+    if (sortField === 'name' && sortOrder === 'desc') list.reverse();
+    return list;
+  }, [customers, sortField, sortOrder, rules, today]);
+
+  const sortOptions: { key: SortField; label: string }[] = [
+    { key: 'name', label: '姓名' },
+    { key: 'tier', label: '等级' },
+    { key: 'daysSince', label: '未联系' },
+    { key: 'lastFollowUpTime', label: '最近沟通' },
+    { key: 'nextFollowUpTime', label: '下次跟进' },
+  ];
 
   if (customers.length === 0) {
     return (
-      <div className="mt-8 mx-4 p-8 text-center">
-        <div className="text-slate-300 mb-4">
-          <svg className="w-20 h-20 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-          </svg>
-        </div>
-        <p className="text-slate-500 text-lg">暂无符合条件的客户</p>
-        <p className="text-slate-400 text-sm mt-2">请调整筛选条件</p>
+      <div className="mt-10 p-8 text-center">
+        <p className="text-slate-500 text-sm">暂无符合条件的客户</p>
+        <p className="text-slate-400 text-[13px] mt-1">调整一下筛选条件试试</p>
       </div>
     );
   }
 
-  // 解析时间字符串，无法解析的按 0 处理
-  const parseTime = (value: string) => {
-    if (!value) return 0;
-    const time = new Date(value).getTime();
-    return Number.isNaN(time) ? 0 : time;
-  };
-
-  const sortedCustomers = [...customers].sort((a, b) => {
-    if (sortField === 'lastFollowUpTime') {
-      // 最近沟通时间排序，无沟通时间的始终排在最后
-      const timeA = parseTime(a.lastFollowUpTime);
-      const timeB = parseTime(b.lastFollowUpTime);
-      if (!timeA && !timeB) return 0;
-      if (!timeA) return 1;
-      if (!timeB) return -1;
-      return sortOrder === 'asc' ? timeA - timeB : timeB - timeA;
-    }
-    const nameA = a.name.trim();
-    const nameB = b.name.trim();
-
-    const firstCharA = nameA.charAt(0);
-    const firstCharB = nameB.charAt(0);
-
-    const isChineseA = /[\u4e00-\u9fa5]/.test(firstCharA);
-    const isChineseB = /[\u4e00-\u9fa5]/.test(firstCharB);
-
-    if (!isChineseA && isChineseB) {
-      return -1;
-    }
-    if (isChineseA && !isChineseB) {
-      return 1;
-    }
-
-    return nameA.localeCompare(nameB, 'zh-Hans-CN', { usage: 'sort' });
-  });
-
-  // 姓名排序降序时整体反转（保持原有行为）
-  if (sortField === 'name' && sortOrder === 'desc') {
-    sortedCustomers.reverse();
-  }
-
   return (
-    <div className="h-[85vh] flex flex-col px-2 pb-2">
-      {/* 头部控制区域 */}
-      <div className="flex-shrink-0 flex items-center justify-between mb-1 py-0.5">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setViewMode(viewMode === 'card' ? 'table' : 'card')}
-            className="text-[10px] text-blue-600 hover:text-blue-800"
-          >
-            {viewMode === 'card' ? '表格' : '卡片'}
-          </button>
-        </div>
+    <div className="flex flex-col">
+      <div className="flex-shrink-0 flex items-center justify-between mb-1.5 px-1 overflow-x-auto">
+        <button
+          onClick={() => switchView(viewMode === 'card' ? 'table' : 'card')}
+          className="text-[13px] text-blue-600 font-medium whitespace-nowrap"
+        >
+          {viewMode === 'card' ? '表格视图' : '卡片视图'}
+        </button>
         <div className="flex items-center gap-1">
-          <button
-            onClick={() => setSortField('name')}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-              sortField === 'name'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            姓名排序
-          </button>
-          <button
-            onClick={() => setSortField('lastFollowUpTime')}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-              sortField === 'lastFollowUpTime'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            最近沟通时间排序
-          </button>
-          <span className="text-slate-300 mx-0.5">|</span>
-          <button
-            onClick={() => setSortOrder('asc')}
-            className={`px-1 py-0.5 rounded text-[10px] font-medium transition-colors ${
-              sortOrder === 'asc'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            升序
-          </button>
-          <button
-            onClick={() => setSortOrder('desc')}
-            className={`px-1 py-0.5 rounded text-[10px] font-medium transition-colors ${
-              sortOrder === 'desc'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            降序
-          </button>
+          {sortOptions.map((o) => (
+            <button
+              key={o.key}
+              onClick={() => {
+                if (sortField === o.key) setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+                else { setSortField(o.key); setSortOrder('asc'); }
+              }}
+              className={`px-2 py-1 rounded-full text-xs font-medium whitespace-nowrap ${
+                sortField === o.key ? 'bg-slate-900 text-white' : 'bg-white text-slate-500'
+              }`}
+            >
+              {o.label}{sortField === o.key ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ''}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* 可滚动的内容区域 */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1">
         {viewMode === 'card' ? (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {sortedCustomers.map((customer, index) => (
-              <CustomerListItem
-                key={customer.id}
-                customer={customer}
-                index={index}
-                onCustomerClick={onCustomerClick}
-                onEdit={onEdit}
-                onAddRecord={onAddRecord}
-              />
+              <CustomerListItem key={customer.id} customer={customer} index={index} today={today} />
             ))}
           </div>
         ) : (
-          <div className="h-full flex flex-col">
-            <CustomerTable
-              customers={sortedCustomers}
-              onCustomerClick={onCustomerClick}
-              onQuickUpdate={onQuickUpdate}
-            />
-          </div>
+          <CustomerTable customers={sortedCustomers} today={today} />
         )}
       </div>
     </div>
   );
 }
 
-// 使用 memo 避免不必要的重新渲染，并导出
-const MemoizedCustomerList = memo(CustomerList, (prevProps, nextProps) => {
-  // 只在关键数据变化时才重新渲染
-  return (
-    prevProps.customers === nextProps.customers &&
-    prevProps.onCustomerClick === nextProps.onCustomerClick &&
-    prevProps.onQuickUpdate === nextProps.onQuickUpdate
-  );
-});
-
-export { MemoizedCustomerList as CustomerList };
+export const CustomerList = memo(CustomerListInner);
